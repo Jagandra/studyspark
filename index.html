@@ -224,12 +224,12 @@
           <label class="muted">Subject: <input id="tutorSubject" type="text" value="General / All Subjects" style="width:220px; display:inline-block; margin-left:6px;" /></label>
           <label class="muted">Reply Style:
             <select id="replyMode" style="width:auto; display:inline-block; margin-left:6px;">
-              <option value="fast">Fast &amp; Direct</option>
-              <option value="step" selected>Clear Breakdown + Examples</option>
+              <option value="fast" selected>Fast &amp; Direct</option>
+              <option value="step">Clear Breakdown + Examples</option>
               <option value="quiz">Exam Check + Key Takeaways</option>
             </select>
           </label>
-          <label class="muted"><input id="useNotesCheckbox" type="checkbox" checked /> Include uploaded notes</label>
+          <label class="muted"><input id="useNotesCheckbox" type="checkbox" /> Include uploaded notes</label>
         </div>
         <textarea id="questionInput" placeholder="Ask a question..."></textarea>
         <div class="row">
@@ -345,6 +345,30 @@
     function saveState() { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); renderCounts(); }
     function setStatus(msg) { document.getElementById("statusPill").textContent = msg; }
 
+    function formatAnswerText(raw) {
+      return String(raw || "")
+        .replace(/\r\n/g, "\n")
+        .replace(/^---+\s*$/gm, "────────────────────")
+        .replace(/^#{1,6}\s*/gm, "")
+        .replace(/\*\*(.*?)\*\*/g, "$1")
+        .replace(/\*(.*?)\*/g, "$1")
+        .replace(/\\neg\b/g, "¬")
+        .replace(/\\leftrightarrow\b/g, "↔")
+        .replace(/\\rightarrow\b/g, "→")
+        .replace(/\\land\b/g, "∧")
+        .replace(/\\lor\b/g, "∨")
+        .replace(/\$([^$\n]+)\$/g, "$1")
+        .trim();
+    }
+
+    function escapeHtml(text) {
+      return String(text || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
     document.querySelectorAll(".nav-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         document.querySelectorAll(".nav-btn").forEach((b) => b.classList.remove("active"));
@@ -367,16 +391,39 @@
     tutorSubject.addEventListener("input", () => { state.subject = tutorSubject.value || "PDF"; subjectSelect.value = state.subject; saveState(); });
     document.getElementById("clearNotesBtn").addEventListener("click", () => { state.notes = ""; notesArea.value = ""; saveState(); });
 
-    async function askWorker(question, notesContext = "", style = "step", subject = "PDF") {
-      const styleHint = style === "fast" ? "Fast, concise, strictly grounded in the provided notes." : style === "quiz" ? "Direct answer first, then 2 key takeaways." : "Clear breakdown with examples.";
-      const res = await fetch(WORKER_URL, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question: `Subject: ${subject}\nStyle: ${styleHint}\n\n${question}`, notesContext })
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Worker error");
-      return data.answer || "No answer returned.";
+    async function askWorker(question, notesContext = "", style = "fast", subject = "PDF") {
+      const styleHint =
+        style === "fast"
+          ? "Start directly with the answer; no greeting or intro. Short, clean plain text."
+          : style === "quiz"
+          ? "Start directly with the answer; no greeting or intro. Then 2 short takeaways in plain text."
+          : "Start directly with the answer; no greeting or intro. Clear breakdown with examples in plain text.";
+
+      const trimmedNotes = (notesContext || "").trim().slice(0, 3500);
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 25000);
+
+      try {
+        const res = await fetch(WORKER_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: JSON.stringify({
+            question: `Subject: ${subject}\nStyle: ${styleHint}\n\n${question}`,
+            notesContext: trimmedNotes
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Worker error");
+        return data.answer || "No answer returned.";
+      } catch (err) {
+        if (err.name === "AbortError") {
+          throw new Error("Timed out after 25s — try Fast & Direct or shorter notes.");
+        }
+        throw err;
+      } finally {
+        clearTimeout(timer);
+      }
     }
 
     async function buildCardsFromNotes(sourceName = "PDF") {
@@ -412,8 +459,8 @@
               if (item && item.q && item.a && collected.length < targetCount) {
                 collected.push({
                   subject: "PDF • " + sourceName,
-                  q: String(item.q).trim(),
-                  a: String(item.a).trim(),
+                  q: formatAnswerText(item.q),
+                  a: formatAnswerText(item.a),
                   mastered: false,
                   isCustom: false
                 });
@@ -480,18 +527,38 @@
       const q = questionInput.value.trim();
       if (!q) return;
       const askBtn = document.getElementById("askBtn");
-      askBtn.disabled = true; setStatus("Asking AI..."); tutorAnswer.textContent = "Thinking...";
+      const startedAt = Date.now();
+      askBtn.disabled = true;
+      setStatus("Asking AI...");
+      tutorAnswer.textContent = "Thinking... (0s)";
+
+      const tick = setInterval(() => {
+        const secs = Math.floor((Date.now() - startedAt) / 1000);
+        tutorAnswer.textContent = `Thinking... (${secs}s)`;
+        setStatus(`Asking AI (${secs}s)...`);
+      }, 1000);
+
       try {
         const useNotes = document.getElementById("useNotesCheckbox").checked;
         const style = document.getElementById("replyMode").value;
         const subj = tutorSubject.value.trim() || "General / All Subjects";
         const answer = await askWorker(q, useNotes ? state.notes : "", style, subj);
-        tutorAnswer.textContent = answer;
-        lastQA = { subject: subj, q, a: answer, time: new Date().toLocaleString() };
-        state.history.unshift(lastQA); state.history = state.history.slice(0, 60);
-        saveState(); renderHistory(); setStatus("Answered");
-      } catch (err) { tutorAnswer.textContent = "Error: " + err.message; setStatus("Error"); }
-      finally { askBtn.disabled = false; }
+        const cleanAnswer = formatAnswerText(answer);
+        const totalSecs = ((Date.now() - startedAt) / 1000).toFixed(1);
+        tutorAnswer.textContent = cleanAnswer;
+        lastQA = { subject: subj, q, a: cleanAnswer, time: new Date().toLocaleString() };
+        state.history.unshift(lastQA);
+        state.history = state.history.slice(0, 60);
+        saveState();
+        renderHistory();
+        setStatus(`Answered (${totalSecs}s)`);
+      } catch (err) {
+        tutorAnswer.textContent = "Error: " + err.message;
+        setStatus("Error");
+      } finally {
+        clearInterval(tick);
+        askBtn.disabled = false;
+      }
     });
 
     document.getElementById("sendToCardsBtn").addEventListener("click", () => {
@@ -522,8 +589,11 @@
     document.getElementById("aiCardBtn").addEventListener("click", async () => {
       const q = document.getElementById("newQ").value.trim(); if (!q) return;
       setStatus("Drafting answer from PDF...");
-      try { document.getElementById("newA").value = await askWorker(q, state.notes, "fast", document.getElementById("newSubject").value.trim() || state.subject); setStatus("Answer ready"); }
-      catch (_) { setStatus("Error"); }
+      try {
+        const ans = await askWorker(q, state.notes, "fast", document.getElementById("newSubject").value.trim() || state.subject);
+        document.getElementById("newA").value = formatAnswerText(ans);
+        setStatus("Answer ready");
+      } catch (_) { setStatus("Error"); }
     });
 
     function renderCard() {
@@ -560,7 +630,7 @@
       state.weights.forEach((w, i) => {
         totalW += w.weight; weightedSum += w.weight * w.score;
         const div = document.createElement("div"); div.className = "list-item row"; div.style.justifyContent = "space-between";
-        div.innerHTML = `<span><strong>${w.name}</strong> — ${w.weight}% weight, ${w.score}% score</span>`;
+        div.innerHTML = `<span><strong>${escapeHtml(w.name)}</strong> — ${w.weight}% weight, ${w.score}% score</span>`;
         const del = document.createElement("button"); del.className = "btn danger"; del.textContent = "Remove";
         del.onclick = () => { state.weights.splice(i, 1); saveState(); renderWeights(); };
         div.appendChild(del); list.appendChild(div);
@@ -576,7 +646,7 @@
       state.tasks.forEach((t, i) => {
         const div = document.createElement("div"); div.className = "list-item row"; div.style.justifyContent = "space-between";
         const left = document.createElement("label"); left.style.cursor = "pointer";
-        left.innerHTML = `<input type="checkbox" ${t.done ? "checked" : ""} /> <span style="${t.done ? "text-decoration:line-through;opacity:0.65" : ""}">${t.text}</span>`;
+        left.innerHTML = `<input type="checkbox" ${t.done ? "checked" : ""} /> <span style="${t.done ? "text-decoration:line-through;opacity:0.65" : ""}">${escapeHtml(t.text)}</span>`;
         left.querySelector("input").onchange = () => { t.done = !t.done; saveState(); renderTasks(); };
         const del = document.createElement("button"); del.className = "btn secondary"; del.textContent = "×";
         del.onclick = () => { state.tasks.splice(i, 1); saveState(); renderTasks(); };
@@ -589,7 +659,7 @@
       if (!state.history.length) { list.innerHTML = '<p class="muted">No Q&amp;A history yet.</p>'; return; }
       state.history.forEach((item) => {
         const div = document.createElement("div"); div.className = "list-item";
-        div.innerHTML = `<div class="muted">${item.subject || "General"} • ${item.time || ""}</div><strong>Q: ${item.q}</strong><div class="answer-box" style="min-height:auto;">${item.a}</div>`;
+        div.innerHTML = `<div class="muted">${escapeHtml(item.subject || "General")} • ${escapeHtml(item.time || "")}</div><strong>Q: ${escapeHtml(item.q)}</strong><div class="answer-box" style="min-height:auto;">${escapeHtml(formatAnswerText(item.a))}</div>`;
         list.appendChild(div);
       });
     }
