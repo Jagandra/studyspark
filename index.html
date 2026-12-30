@@ -180,7 +180,7 @@
   <header>
     <div class="brand">
       <span>StudySpark</span>
-      <span class="badge">All Subjects</span>
+      <span class="badge">PDF Flip Deck</span>
     </div>
     <nav id="nav">
       <button class="nav-btn active" data-page="analyzer">1. Analyzer</button>
@@ -198,12 +198,13 @@
   <main>
     <section id="page-analyzer" class="page active">
       <div class="card">
-        <h1>All-Subject Notes &amp; PDF Analyzer</h1>
-        <p class="muted">Upload any PDF or paste notes from any course. Everything stays in your browser.</p>
+        <h1>PDF Notes → Flip Q&amp;A Cards</h1>
+        <p class="muted">Upload a PDF to extract its text and automatically build a flip deck from that PDF only.</p>
         <div class="row">
           <input id="subjectSelect" type="text" placeholder="Subject (e.g., Java, Cloud, UX, History)" style="max-width:300px; margin-top:0;" />
           <input id="pdfInput" type="file" accept="application/pdf,.txt,.md" />
-          <button id="genCardsFromNotesBtn" class="btn good" type="button">Generate Flip Q&amp;A Cards</button>
+          <label class="muted"><input id="autoPdfCardsCheckbox" type="checkbox" checked /> Auto-build cards on PDF upload</label>
+          <button id="genCardsFromNotesBtn" class="btn good" type="button">Build PDF Flip Cards</button>
           <button id="clearNotesBtn" class="btn secondary" type="button">Clear Notes</button>
         </div>
         <textarea id="notesArea" placeholder="Paste lecture notes or upload a PDF..."></textarea>
@@ -242,26 +243,27 @@
     <section id="page-flashcards" class="page">
       <div class="card">
         <h1>Flip Question &amp; Answer Cards</h1>
-        <p class="muted">Click the card to flip. Switch between <strong>Q → A</strong> and <strong>A → Q</strong>.</p>
+        <p class="muted">Click the card to flip between the question and the PDF-based answer. Switch between <strong>Q → A</strong> and <strong>A → Q</strong>.</p>
         <div class="row">
           <button id="flipBtn" class="btn" type="button">Flip Card</button>
           <button id="flipModeBtn" class="btn secondary" type="button">Mode: Q → A</button>
           <button id="prevCardBtn" class="btn secondary" type="button">← Prev</button>
           <button id="nextCardBtn" class="btn secondary" type="button">Next →</button>
           <button id="shuffleCardsBtn" class="btn secondary" type="button">Shuffle</button>
+          <button id="resetDeckBtn" class="btn secondary" type="button">Clear Deck</button>
           <span id="cardProgress" class="status-pill">0 / 0</span>
         </div>
         <div class="flip-stage">
           <div id="flipCard" class="flip-card" role="button" tabindex="0">
             <div class="flip-face">
               <div id="frontLabel" class="face-label">Question</div>
-              <div id="frontText" class="face-text">No cards yet.</div>
-              <div class="muted">Click card to reveal</div>
+              <div id="frontText" class="face-text">Upload a PDF in Tab 1 to generate cards.</div>
+              <div class="muted">Click card to reveal answer</div>
             </div>
             <div class="flip-face flip-back">
               <div id="backLabel" class="face-label">Answer</div>
-              <div id="backText" class="face-text">Add a card below or generate from notes.</div>
-              <div class="muted">Click card to flip back</div>
+              <div id="backText" class="face-text">Answers come strictly from your uploaded PDF.</div>
+              <div class="muted">Click card to flip back to question</div>
             </div>
           </div>
         </div>
@@ -277,7 +279,7 @@
         <textarea id="newA" placeholder="Answer"></textarea>
         <div class="row">
           <button id="addCardBtn" class="btn good" type="button">Add Card</button>
-          <button id="aiCardBtn" class="btn secondary" type="button">Auto-Answer Question with AI</button>
+          <button id="aiCardBtn" class="btn secondary" type="button">Draft Answer from PDF</button>
         </div>
       </div>
     </section>
@@ -323,16 +325,18 @@
       pdfjsLib.GlobalWorkerOptions.workerSrc =
         "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
     }
-    const STORAGE_KEY = "studyspark_all_subjects_v4";
-    const defaultCards = [
-      { subject: "Java", q: "What does `new int[6]` do?", a: "Creates an array of 6 integers initialized to 0.", mastered: false },
-      { subject: "Cloud / IT", q: "What is least privilege?", a: "Giving only the minimum access needed for a task.", mastered: false },
-      { subject: "Study", q: "Why use flip cards?", a: "Active recall strengthens memory better than re-reading.", mastered: false }
-    ];
+    const STORAGE_KEY = "studyspark_pdf_deck_v5";
     let state = {
-      theme: "dark", subject: "General / All Subjects", notes: "", cards: defaultCards,
-      cardIndex: 0, flipMode: "qa", isFlipped: false, weights: [],
-      tasks: [{ text: "Review key concepts & flip Q&A cards", done: false }], history: []
+      theme: "dark",
+      subject: "PDF",
+      notes: "",
+      cards: [],
+      cardIndex: 0,
+      flipMode: "qa",
+      isFlipped: false,
+      weights: [],
+      tasks: [{ text: "Upload PDF and flip Q&A cards", done: false }],
+      history: []
     };
     function loadState() {
       try { const raw = localStorage.getItem(STORAGE_KEY); if (raw) state = { ...state, ...JSON.parse(raw) }; } catch (_) {}
@@ -359,34 +363,12 @@
     const subjectSelect = document.getElementById("subjectSelect");
     const tutorSubject = document.getElementById("tutorSubject");
     notesArea.addEventListener("input", () => { state.notes = notesArea.value; saveState(); });
-    subjectSelect.addEventListener("input", () => { state.subject = subjectSelect.value || "General / All Subjects"; tutorSubject.value = state.subject; saveState(); });
-    tutorSubject.addEventListener("input", () => { state.subject = tutorSubject.value || "General / All Subjects"; subjectSelect.value = state.subject; saveState(); });
+    subjectSelect.addEventListener("input", () => { state.subject = subjectSelect.value || "PDF"; tutorSubject.value = state.subject; saveState(); });
+    tutorSubject.addEventListener("input", () => { state.subject = tutorSubject.value || "PDF"; subjectSelect.value = state.subject; saveState(); });
     document.getElementById("clearNotesBtn").addEventListener("click", () => { state.notes = ""; notesArea.value = ""; saveState(); });
 
-    document.getElementById("pdfInput").addEventListener("change", async (e) => {
-      const file = e.target.files?.[0];
-      if (!file) return;
-      setStatus("Reading file...");
-      try {
-        if (file.name.toLowerCase().endsWith(".pdf") && window.pdfjsLib) {
-          const buf = await file.arrayBuffer();
-          const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
-          let text = "";
-          for (let i = 1; i <= pdf.numPages; i++) {
-            const page = await pdf.getPage(i);
-            const content = await page.getTextContent();
-            text += content.items.map((item) => item.str).join(" ") + "\n\n";
-          }
-          state.notes = (state.notes ? state.notes + "\n\n" : "") + text.trim();
-        } else {
-          state.notes = (state.notes ? state.notes + "\n\n" : "") + await file.text();
-        }
-        notesArea.value = state.notes; saveState(); setStatus("Loaded " + file.name);
-      } catch (_) { setStatus("File read error"); }
-    });
-
-    async function askWorker(question, notesContext = "", style = "step", subject = "General") {
-      const styleHint = style === "fast" ? "Fast, concise, accurate." : style === "quiz" ? "Direct answer first, then 2 key takeaways." : "Clear breakdown with examples.";
+    async function askWorker(question, notesContext = "", style = "step", subject = "PDF") {
+      const styleHint = style === "fast" ? "Fast, concise, strictly grounded in the provided notes." : style === "quiz" ? "Direct answer first, then 2 key takeaways." : "Clear breakdown with examples.";
       const res = await fetch(WORKER_URL, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -396,6 +378,82 @@
       if (!res.ok) throw new Error(data.error || "Worker error");
       return data.answer || "No answer returned.";
     }
+
+    async function buildCardsFromNotes(sourceName = "PDF") {
+      const currentNotes = notesArea.value.trim();
+      if (!currentNotes) {
+        alert("Upload a PDF with selectable text or paste notes first.");
+        return;
+      }
+      state.notes = currentNotes;
+      setStatus("Building PDF cards...");
+      try {
+        const raw = await askWorker(
+          'Create 8 Q&A flashcards ONLY from facts, terms, definitions, and steps explicitly inside the uploaded study notes. Do NOT use outside knowledge or generic IT questions. Return ONLY a JSON array: [{"q":"...","a":"..."}]',
+          currentNotes.slice(0, 11000),
+          "fast",
+          state.subject || sourceName
+        );
+        const match = raw.match(/\[[\s\S]*\]/);
+        const parsed = JSON.parse(match ? match[0] : raw.replace(/```json|```/g, "").trim());
+        if (!Array.isArray(parsed) || !parsed.length) throw new Error("Empty card list");
+
+        const pdfCards = parsed
+          .filter((item) => item && item.q && item.a)
+          .map((item) => ({
+            subject: "PDF • " + sourceName,
+            q: String(item.q).trim(),
+            a: String(item.a).trim(),
+            mastered: false
+          }));
+        if (!pdfCards.length) throw new Error("No valid Q&A items returned.");
+
+        state.cards = pdfCards;
+        state.cardIndex = 0;
+        state.isFlipped = false;
+        saveState();
+        renderCard();
+        setStatus("Built " + pdfCards.length + " PDF cards");
+      } catch (err) {
+        setStatus("Card gen failed");
+        alert("Could not generate PDF cards: " + err.message);
+      }
+    }
+
+    document.getElementById("pdfInput").addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      setStatus("Reading PDF...");
+      try {
+        let extracted = "";
+        if (file.name.toLowerCase().endsWith(".pdf")) {
+          if (!window.pdfjsLib) throw new Error("pdf.js failed to load.");
+          const buf = await file.arrayBuffer();
+          const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+          for (let i = 1; i <= pdf.numPages; i++) {
+            const page = await pdf.getPage(i);
+            const content = await page.getTextContent();
+            extracted += content.items.map((item) => item.str).join(" ") + "\n\n";
+          }
+        } else {
+          extracted = await file.text();
+        }
+        extracted = extracted.trim();
+        if (!extracted) throw new Error("No selectable text found (scanned PDF).");
+        state.notes = extracted;
+        notesArea.value = state.notes;
+        saveState();
+        setStatus("Loaded " + file.name);
+        if (document.getElementById("autoPdfCardsCheckbox").checked) {
+          await buildCardsFromNotes(file.name);
+        }
+      } catch (err) {
+        setStatus("File read error");
+        alert("Could not read PDF: " + err.message);
+      }
+    });
+
+    document.getElementById("genCardsFromNotesBtn").addEventListener("click", () => buildCardsFromNotes(state.subject || "PDF"));
 
     let lastQA = null;
     const questionInput = document.getElementById("questionInput");
@@ -425,23 +483,6 @@
       state.cardIndex = 0; state.isFlipped = false; saveState(); renderCard(); setStatus("Saved to Flip Cards");
     });
 
-    document.getElementById("genCardsFromNotesBtn").addEventListener("click", async () => {
-      if (!state.notes.trim()) { alert("Paste or upload notes first."); return; }
-      setStatus("Generating cards...");
-      try {
-        const raw = await askWorker(
-          'Make 6 short study Q&A cards from these notes. Return ONLY a JSON array: [{"q":"...","a":"..."}]',
-          state.notes, "fast", state.subject
-        );
-        const match = raw.match(/\[[\s\S]*\]/);
-        const parsed = JSON.parse(match ? match[0] : raw.replace(/```json|```/g, "").trim());
-        if (Array.isArray(parsed) && parsed.length) {
-          parsed.forEach((item) => { if (item.q && item.a) state.cards.unshift({ subject: state.subject, q: String(item.q), a: String(item.a), mastered: false }); });
-          state.cardIndex = 0; state.isFlipped = false; saveState(); renderCard(); setStatus("Added " + parsed.length + " cards");
-        } else { throw new Error("Empty card list"); }
-      } catch (err) { setStatus("Card gen failed"); alert("Could not generate cards: " + err.message); }
-    });
-
     const flipCardEl = document.getElementById("flipCard");
     function toggleFlip() { state.isFlipped = !state.isFlipped; flipCardEl.classList.toggle("flipped", state.isFlipped); saveState(); }
     flipCardEl.addEventListener("click", toggleFlip);
@@ -451,6 +492,7 @@
     document.getElementById("prevCardBtn").addEventListener("click", () => { if (!state.cards.length) return; state.cardIndex = (state.cardIndex - 1 + state.cards.length) % state.cards.length; state.isFlipped = false; saveState(); renderCard(); });
     document.getElementById("nextCardBtn").addEventListener("click", () => { if (!state.cards.length) return; state.cardIndex = (state.cardIndex + 1) % state.cards.length; state.isFlipped = false; saveState(); renderCard(); });
     document.getElementById("shuffleCardsBtn").addEventListener("click", () => { for (let i = state.cards.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [state.cards[i], state.cards[j]] = [state.cards[j], state.cards[i]]; } state.cardIndex = 0; state.isFlipped = false; saveState(); renderCard(); });
+    document.getElementById("resetDeckBtn").addEventListener("click", () => { state.cards = []; state.cardIndex = 0; state.isFlipped = false; saveState(); renderCard(); setStatus("Deck cleared"); });
     document.getElementById("markMasteredBtn").addEventListener("click", () => { const c = state.cards[state.cardIndex]; if (!c) return; c.mastered = !c.mastered; saveState(); renderCard(); });
     document.getElementById("deleteCardBtn").addEventListener("click", () => { if (!state.cards.length) return; state.cards.splice(state.cardIndex, 1); state.cardIndex = Math.max(0, Math.min(state.cardIndex, state.cards.length - 1)); state.isFlipped = false; saveState(); renderCard(); });
     document.getElementById("addCardBtn").addEventListener("click", () => {
@@ -462,7 +504,7 @@
     });
     document.getElementById("aiCardBtn").addEventListener("click", async () => {
       const q = document.getElementById("newQ").value.trim(); if (!q) return;
-      setStatus("Drafting answer...");
+      setStatus("Drafting answer from PDF...");
       try { document.getElementById("newA").value = await askWorker(q, state.notes, "fast", document.getElementById("newSubject").value.trim() || state.subject); setStatus("Answer ready"); }
       catch (_) { setStatus("Error"); }
     });
@@ -471,8 +513,14 @@
       const total = state.cards.length;
       document.getElementById("cardProgress").textContent = total ? `${state.cardIndex + 1} / ${total}` : "0 / 0";
       flipCardEl.classList.toggle("flipped", state.isFlipped);
-      if (!total) { document.getElementById("frontText").textContent = "No cards yet."; document.getElementById("backText").textContent = "Add a card below."; return; }
-      const c = state.cards[state.cardIndex], prefix = `[${c.subject || "General"}] `, tag = c.mastered ? " • Mastered" : "";
+      if (!total) {
+        document.getElementById("frontLabel").textContent = "Question";
+        document.getElementById("frontText").textContent = "Upload a PDF in Tab 1 to build your flip deck.";
+        document.getElementById("backLabel").textContent = "Answer";
+        document.getElementById("backText").textContent = "Answers will be generated from your uploaded PDF.";
+        return;
+      }
+      const c = state.cards[state.cardIndex], prefix = `[${c.subject || "PDF"}] `, tag = c.mastered ? " • Mastered" : "";
       if (state.flipMode === "qa") {
         document.getElementById("frontLabel").textContent = prefix + "Question" + tag; document.getElementById("frontText").textContent = c.q;
         document.getElementById("backLabel").textContent = prefix + "Answer" + tag; document.getElementById("backText").textContent = c.a;
@@ -535,8 +583,8 @@
       document.getElementById("historyCount").textContent = String(state.history.length);
     }
 
-    loadState(); notesArea.value = state.notes || ""; subjectSelect.value = state.subject || "General / All Subjects";
-    tutorSubject.value = state.subject || "General / All Subjects";
+    loadState(); notesArea.value = state.notes || ""; subjectSelect.value = state.subject || "PDF";
+    tutorSubject.value = state.subject || "PDF";
     document.getElementById("flipModeBtn").textContent = state.flipMode === "qa" ? "Mode: Q → A" : "Mode: A → Q";
     renderCard(); renderWeights(); renderTasks(); renderHistory(); renderCounts();
   </script>
