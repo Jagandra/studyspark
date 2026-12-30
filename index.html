@@ -180,7 +180,7 @@
   <header>
     <div class="brand">
       <span>StudySpark</span>
-      <span class="badge">PDF Flip Deck</span>
+      <span class="badge">20 PDF Flip Cards</span>
     </div>
     <nav id="nav">
       <button class="nav-btn active" data-page="analyzer">1. Analyzer</button>
@@ -198,13 +198,13 @@
   <main>
     <section id="page-analyzer" class="page active">
       <div class="card">
-        <h1>PDF Notes → Flip Q&amp;A Cards</h1>
-        <p class="muted">Upload a PDF to extract its text and automatically build a flip deck from that PDF only.</p>
+        <h1>PDF Notes → 20 Flip Q&amp;A Cards</h1>
+        <p class="muted">Upload any PDF with selectable text to extract notes and build 20 flip flashcards grounded in your PDF. Custom cards you add are kept.</p>
         <div class="row">
           <input id="subjectSelect" type="text" placeholder="Subject (e.g., Java, Cloud, UX, History)" style="max-width:300px; margin-top:0;" />
           <input id="pdfInput" type="file" accept="application/pdf,.txt,.md" />
-          <label class="muted"><input id="autoPdfCardsCheckbox" type="checkbox" checked /> Auto-build cards on PDF upload</label>
-          <button id="genCardsFromNotesBtn" class="btn good" type="button">Build PDF Flip Cards</button>
+          <label class="muted"><input id="autoPdfCardsCheckbox" type="checkbox" checked /> Auto-build 20 cards on PDF upload</label>
+          <button id="genCardsFromNotesBtn" class="btn good" type="button">Build 20 PDF Flip Cards</button>
           <button id="clearNotesBtn" class="btn secondary" type="button">Clear Notes</button>
         </div>
         <textarea id="notesArea" placeholder="Paste lecture notes or upload a PDF..."></textarea>
@@ -257,7 +257,7 @@
           <div id="flipCard" class="flip-card" role="button" tabindex="0">
             <div class="flip-face">
               <div id="frontLabel" class="face-label">Question</div>
-              <div id="frontText" class="face-text">Upload a PDF in Tab 1 to generate cards.</div>
+              <div id="frontText" class="face-text">Upload a PDF in Tab 1 to build 20 flip cards.</div>
               <div class="muted">Click card to reveal answer</div>
             </div>
             <div class="flip-face flip-back">
@@ -386,37 +386,54 @@
         return;
       }
       state.notes = currentNotes;
-      setStatus("Building PDF cards...");
+      setStatus("Building 20 PDF cards...");
       try {
-        const raw = await askWorker(
-          'Create 8 Q&A flashcards ONLY from facts, terms, definitions, and steps explicitly inside the uploaded study notes. Do NOT use outside knowledge or generic IT questions. Return ONLY a JSON array: [{"q":"...","a":"..."}]',
-          currentNotes.slice(0, 11000),
-          "fast",
-          state.subject || sourceName
-        );
-        const match = raw.match(/\[[\s\S]*\]/);
-        const parsed = JSON.parse(match ? match[0] : raw.replace(/```json|```/g, "").trim());
-        if (!Array.isArray(parsed) || !parsed.length) throw new Error("Empty card list");
+        const targetCount = 20;
+        const chunks = [];
+        const chunkSize = 11000;
+        for (let i = 0; i < currentNotes.length && chunks.length < 2; i += chunkSize) {
+          chunks.push(currentNotes.slice(i, i + chunkSize));
+        }
 
-        const pdfCards = parsed
-          .filter((item) => item && item.q && item.a)
-          .map((item) => ({
-            subject: "PDF • " + sourceName,
-            q: String(item.q).trim(),
-            a: String(item.a).trim(),
-            mastered: false
-          }));
-        if (!pdfCards.length) throw new Error("No valid Q&A items returned.");
+        const collected = [];
+        for (let c = 0; c < chunks.length; c++) {
+          const perChunk = chunks.length === 1 ? targetCount : 10;
+          setStatus(`Building PDF cards (${collected.length}/${targetCount})...`);
+          const raw = await askWorker(
+            `Create ${perChunk} Q&A flashcards ONLY from facts, terms, definitions, and steps explicitly inside the provided PDF notes. Do NOT use outside knowledge or generic IT questions. Return ONLY a JSON array: [{"q":"...","a":"..."}]`,
+            chunks[c],
+            "fast",
+            state.subject || sourceName
+          );
+          const match = raw.match(/\[[\s\S]*\]/);
+          const parsed = JSON.parse(match ? match[0] : raw.replace(/```json|```/g, "").trim());
+          if (Array.isArray(parsed)) {
+            for (const item of parsed) {
+              if (item && item.q && item.a && collected.length < targetCount) {
+                collected.push({
+                  subject: "PDF • " + sourceName,
+                  q: String(item.q).trim(),
+                  a: String(item.a).trim(),
+                  mastered: false,
+                  isCustom: false
+                });
+              }
+            }
+          }
+        }
 
-        state.cards = pdfCards;
+        if (!collected.length) throw new Error("No valid Q&A items returned.");
+
+        const customCards = state.cards.filter((card) => card.isCustom);
+        state.cards = [...collected, ...customCards];
         state.cardIndex = 0;
         state.isFlipped = false;
         saveState();
         renderCard();
-        setStatus("Built " + pdfCards.length + " PDF cards");
+        setStatus(`Built ${collected.length} PDF cards`);
       } catch (err) {
         setStatus("Card gen failed");
-        alert("Could not generate PDF cards: " + err.message);
+        alert("Could not generate 20 PDF cards: " + err.message);
       }
     }
 
@@ -479,7 +496,7 @@
 
     document.getElementById("sendToCardsBtn").addEventListener("click", () => {
       if (!lastQA) return;
-      state.cards.unshift({ subject: lastQA.subject || state.subject, q: lastQA.q, a: lastQA.a.slice(0, 800), mastered: false });
+      state.cards.unshift({ subject: lastQA.subject || state.subject, q: lastQA.q, a: lastQA.a.slice(0, 800), mastered: false, isCustom: true });
       state.cardIndex = 0; state.isFlipped = false; saveState(); renderCard(); setStatus("Saved to Flip Cards");
     });
 
@@ -499,7 +516,7 @@
       const subj = document.getElementById("newSubject").value.trim() || state.subject;
       const q = document.getElementById("newQ").value.trim(), a = document.getElementById("newA").value.trim();
       if (!q || !a) return;
-      state.cards.unshift({ subject: subj, q, a, mastered: false }); state.cardIndex = 0; state.isFlipped = false;
+      state.cards.unshift({ subject: subj, q, a, mastered: false, isCustom: true }); state.cardIndex = 0; state.isFlipped = false;
       document.getElementById("newQ").value = ""; document.getElementById("newA").value = ""; saveState(); renderCard();
     });
     document.getElementById("aiCardBtn").addEventListener("click", async () => {
@@ -515,7 +532,7 @@
       flipCardEl.classList.toggle("flipped", state.isFlipped);
       if (!total) {
         document.getElementById("frontLabel").textContent = "Question";
-        document.getElementById("frontText").textContent = "Upload a PDF in Tab 1 to build your flip deck.";
+        document.getElementById("frontText").textContent = "Upload a PDF in Tab 1 to build 20 flip cards.";
         document.getElementById("backLabel").textContent = "Answer";
         document.getElementById("backText").textContent = "Answers will be generated from your uploaded PDF.";
         return;
