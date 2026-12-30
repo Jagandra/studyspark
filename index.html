@@ -348,16 +348,18 @@
     function formatAnswerText(raw) {
       return String(raw || "")
         .replace(/\r\n/g, "\n")
-        .replace(/^---+\s*$/gm, "────────────────────")
+        .replace(/```[\s\S]*?```/g, (m) => m.replace(/```[^\n]*\n?|```/g, ""))
+        .replace(/^---+\s*$/gm, "")
         .replace(/^#{1,6}\s*/gm, "")
-        .replace(/\*\*(.*?)\*\*/g, "$1")
-        .replace(/\*(.*?)\*/g, "$1")
-        .replace(/\\neg\b/g, "¬")
-        .replace(/\\leftrightarrow\b/g, "↔")
-        .replace(/\\rightarrow\b/g, "→")
-        .replace(/\\land\b/g, "∧")
-        .replace(/\\lor\b/g, "∨")
-        .replace(/\$([^$\n]+)\$/g, "$1")
+        .replace(/\*\*|__|`/g, "")
+        .replace(/^\s*[-*+]\s+/gm, "- ")
+        .replace(/\\neg\b/g, "not ")
+        .replace(/\\leftrightarrow\b/g, " iff ")
+        .replace(/\\rightarrow\b/g, " implies ")
+        .replace(/\\land\b/g, " and ")
+        .replace(/\\lor\b/g, " or ")
+        .replace(/\$(?=[A-Za-z\\{])|\$(?<=[A-Za-z\\}])/g, "")
+        .replace(/\n{3,}/g, "\n\n")
         .trim();
     }
 
@@ -394,14 +396,14 @@
     async function askWorker(question, notesContext = "", style = "fast", subject = "PDF") {
       const styleHint =
         style === "fast"
-          ? "Start directly with the answer; no greeting or intro. Short, clean plain text."
+          ? "Plain text only. No markdown, no symbols, no greeting. Max 3 short sentences."
           : style === "quiz"
-          ? "Start directly with the answer; no greeting or intro. Then 2 short takeaways in plain text."
-          : "Start directly with the answer; no greeting or intro. Clear breakdown with examples in plain text.";
+          ? "Plain text only. Direct answer first, then 2 short lines."
+          : "Plain text only. Short breakdown with 1 example.";
 
-      const trimmedNotes = (notesContext || "").trim().slice(0, 3500);
+      const trimmedNotes = (notesContext || "").trim().slice(0, 1500);
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 25000);
+      const timer = setTimeout(() => controller.abort(), 12000);
 
       try {
         const res = await fetch(WORKER_URL, {
@@ -409,7 +411,7 @@
           headers: { "Content-Type": "application/json" },
           signal: controller.signal,
           body: JSON.stringify({
-            question: `Subject: ${subject}\nStyle: ${styleHint}\n\n${question}`,
+            question: `Subject: ${subject}\n${styleHint}\n\n${question}`,
             notesContext: trimmedNotes
           })
         });
@@ -418,7 +420,7 @@
         return data.answer || "No answer returned.";
       } catch (err) {
         if (err.name === "AbortError") {
-          throw new Error("Timed out after 25s — try Fast & Direct or shorter notes.");
+          throw new Error("Timed out after 12s.");
         }
         throw err;
       } finally {
